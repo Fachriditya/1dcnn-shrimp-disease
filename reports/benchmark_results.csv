@@ -1,0 +1,7 @@
+Skenario,Train_Samples,Val_Samples,Test_Samples,Input_Features,PCA_Var (%),Epochs_Run,Accuracy (%),Precision (%),Recall (%),F1_Score (%),ROC_AUC,Train_Time (s),Test_Time (s)
+Skenario 1 (Baseline: MinMaxScaler + 1D-CNN),572,102,169,118,-,13,23.08,5.33,23.08,8.65,0.8028,13.9827,0.5848
+Skenario 2 (MinMaxScaler + PCA + 1D-CNN),572,102,169,32,95.84,15,66.27,46.16,66.27,53.96,0.8697,13.5921,0.5844
+Skenario 3 (MinMaxScaler + SMOTE-ENN + 1D-CNN),925,102,169,118,-,13,23.08,5.33,23.08,8.65,0.8191,17.9732,0.5849
+Skenario 4 (MinMaxScaler + ROS + 1D-CNN),1008,102,169,118,-,13,23.08,5.33,23.08,8.65,0.8319,18.6559,0.5769
+Skenario 5 (MinMaxScaler + PCA + SMOTE-ENN + 1D-CNN),925,102,169,32,95.84,13,23.08,5.33,23.08,8.65,0.7967,14.2103,0.6458
+Skenario 6 (MinMaxScaler + PCA + ROS + 1D-CNN),1008,102,169,32,95.84,49,88.76,89.62,88.76,88.87,0.9731,41.4871,0.6445

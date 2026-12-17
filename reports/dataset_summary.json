@@ -1,0 +1,123 @@
+{
+  "total_samples": 843,
+  "num_features": 118,
+  "skipped_corrupt_files": [],
+  "missing_before": 0,
+  "missing_after": 0,
+  "class_distribution_raw": {
+    "BG": 160,
+    "BG_WSSV": 195,
+    "Healthy": 371,
+    "WSSV": 117
+  },
+  "class_mapping": {
+    "BG": 0,
+    "BG_WSSV": 1,
+    "Healthy": 2,
+    "WSSV": 3
+  },
+  "scenario_distributions": {
+    "skenario_1_baseline": {
+      "train_before": {
+        "BG": 109,
+        "BG_WSSV": 132,
+        "Healthy": 252,
+        "WSSV": 79
+      },
+      "train_after": {
+        "BG": 109,
+        "BG_WSSV": 132,
+        "Healthy": 252,
+        "WSSV": 79
+      },
+      "val_samples": 102,
+      "test_samples": 169,
+      "pca_explained_var": null
+    },
+    "skenario_2_pca": {
+      "train_before": {
+        "BG": 109,
+        "BG_WSSV": 132,
+        "Healthy": 252,
+        "WSSV": 79
+      },
+      "train_after": {
+        "BG": 109,
+        "BG_WSSV": 132,
+        "Healthy": 252,
+        "WSSV": 79
+      },
+      "val_samples": 102,
+      "test_samples": 169,
+      "pca_explained_var": 0.9584126472473145
+    },
+    "skenario_3_smote_enn": {
+      "train_before": {
+        "BG": 109,
+        "BG_WSSV": 132,
+        "Healthy": 252,
+        "WSSV": 79
+      },
+      "train_after": {
+        "BG": 226,
+        "BG_WSSV": 232,
+        "Healthy": 224,
+        "WSSV": 243
+      },
+      "val_samples": 102,
+      "test_samples": 169,
+      "pca_explained_var": null
+    },
+    "skenario_4_ros": {
+      "train_before": {
+        "BG": 109,
+        "BG_WSSV": 132,
+        "Healthy": 252,
+        "WSSV": 79
+      },
+      "train_after": {
+        "BG": 252,
+        "BG_WSSV": 252,
+        "Healthy": 252,
+        "WSSV": 252
+      },
+      "val_samples": 102,
+      "test_samples": 169,
+      "pca_explained_var": null
+    },
+    "skenario_5_pca_smote_enn": {
+      "train_before": {
+        "BG": 109,
+        "BG_WSSV": 132,
+        "Healthy": 252,
+        "WSSV": 79
+      },
+      "train_after": {
+        "BG": 228,
+        "BG_WSSV": 231,
+        "Healthy": 226,
+        "WSSV": 240
+      },
+      "val_samples": 102,
+      "test_samples": 169,
+      "pca_explained_var": 0.9584126472473145
+    },
+    "skenario_6_pca_ros": {
+      "train_before": {
+        "BG": 109,
+        "BG_WSSV": 132,
+        "Healthy": 252,
+        "WSSV": 79
+      },
+      "train_after": {
+        "BG": 252,
+        "BG_WSSV": 252,
+        "Healthy": 252,
+        "WSSV": 252
+      },
+      "val_samples": 102,
+      "test_samples": 169,
+      "pca_explained_var": 0.9584126472473145
+    }
+  }
+}
