@@ -1,14 +1,18 @@
 import tensorflow as tf
 
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
 import joblib
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import streamlit as st
 
+from src.preprocessing import extract_single_image_features
 from theme import (
     card,
     inject_theme,
@@ -28,9 +32,11 @@ MODEL_PATH = Path("models/best_model.keras")
 DATASET_SUMMARY_PATH = Path("reports/dataset_summary.json")
 BENCHMARK_CSV_PATH = Path("reports/benchmark_results.csv")
 FIGURES_DIR = Path("reports/figures")
+SAMPLES_DIR = Path("assets/samples")
 
 FEATURE_COLS = [f"feat_{i}" for i in range(118)]
 DEFAULT_CLASS_NAMES = ["BG", "BG_WSSV", "Healthy", "WSSV"]
+VALID_IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
 
 SCENARIO_LABELS = {
     "skenario_1_baseline": "Skenario 1 — Baseline",
@@ -155,7 +161,7 @@ def predict_sample(
             f"Transformed feature count ({transformed.shape[1]}) does not match model input ({expected_steps})."
         )
 
-    cnn_input = transformed.astype(np.float32).reshape(1, expected_steps, 1)
+    cnn_input = np.expand_dims(transformed.astype(np.float32), axis=-1)
     probs = np.asarray(model.predict(cnn_input, verbose=0)[0], dtype=np.float32)
 
     class_names = list(preprocessor.get("class_names") or DEFAULT_CLASS_NAMES)
@@ -164,15 +170,126 @@ def predict_sample(
     return pred_label, probs, cnn_input.shape
 
 
-def render_predict_tab(summary: dict[str, Any] | None) -> None:
-    """Render the row-based prediction tab using extracted_features.csv."""
-    st.subheader("Predict from Extracted Features")
+def _list_sample_images(samples_dir: Path = SAMPLES_DIR) -> list[Path]:
+    """Return sorted sample image paths from assets/samples/ if available."""
+    if not samples_dir.exists():
+        return []
+    return sorted(
+        p for p in samples_dir.rglob("*")
+        if p.is_file() and p.suffix.lower() in VALID_IMAGE_EXTENSIONS
+    )
+
+
+def _extract_features_from_upload(uploaded_file) -> np.ndarray:
+    """Persist uploaded bytes to a temp file and extract 118 features."""
+    suffix = Path(uploaded_file.name).suffix or ".png"
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp.write(uploaded_file.getvalue())
+            tmp_path = tmp.name
+        feats = extract_single_image_features(tmp_path)
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+    return np.asarray(feats, dtype=np.float32).reshape(1, -1)
+
+
+def _render_upload_predict_subtab(
+    pre: dict[str, Any],
+    model: tf.keras.Model,
+    class_names: list[str],
+) -> None:
+    """Render live shrimp image upload and optional sample-image prediction."""
+    sample_images = _list_sample_images()
+    selected_sample: Path | None = None
+
+    with card("upload-input"):
+        uploaded_file = st.file_uploader(
+            "Upload Shrimp Image",
+            type=["jpg", "jpeg", "png", "bmp", "webp"],
+            help="Supported formats: JPG, JPEG, PNG, BMP, WEBP",
+        )
+        if sample_images:
+            sample_options: list[Path | None] = [None, *sample_images]
+            selected_sample = st.selectbox(
+                "Or select a sample image from assets/samples/",
+                options=sample_options,
+                format_func=lambda p: "-- None (use uploaded image) --"
+                if p is None
+                else str(p.relative_to(SAMPLES_DIR)),
+            )
+        if pre.get("best_scenario"):
+            st.caption(f"Active model pipeline: {pre['best_scenario']}")
+
+    if uploaded_file is not None:
+        image_bytes = uploaded_file.getvalue()
+        image_caption = f"Uploaded: {uploaded_file.name}"
+        try:
+            features = _extract_features_from_upload(uploaded_file)
+        except Exception as exc:
+            st.error(f"Feature extraction failed for `{uploaded_file.name}`: {exc}")
+            return
+    elif selected_sample is not None:
+        image_bytes = selected_sample.read_bytes()
+        image_caption = f"Sample: {selected_sample.relative_to(SAMPLES_DIR)}"
+        try:
+            feats = extract_single_image_features(str(selected_sample))
+            features = np.asarray(feats, dtype=np.float32).reshape(1, -1)
+        except Exception as exc:
+            st.error(f"Feature extraction failed for `{selected_sample.name}`: {exc}")
+            return
+    else:
+        st.info("Upload a shrimp image (`jpg`, `jpeg`, `png`, `bmp`, `webp`) to run 1D-CNN prediction.")
+        return
+
+    try:
+        pred_label, probs, cnn_shape = predict_sample(features, pre, model)
+    except Exception as exc:
+        st.error(f"Inference failed: {exc}")
+        return
+
+    confidence = float(np.max(probs)) * 100.0
+    m1, m2, m3 = st.columns(3)
+    m1.markdown(kpi_card("Predicted Class", pred_label, "target", accent=True), unsafe_allow_html=True)
+    m2.markdown(kpi_card("Confidence", f"{confidence:.2f}%", "gauge", progress=confidence), unsafe_allow_html=True)
+    m3.markdown(kpi_card("CNN Input Shape", str(cnn_shape), "layers"), unsafe_allow_html=True)
+
+    prob_df = pd.DataFrame(
+        {
+            "Class": class_names[: len(probs)],
+            "Probability": probs.astype(float),
+        }
+    )
+    prob_df["Probability (%)"] = (prob_df["Probability"] * 100.0).round(2)
+
+    col_prob, col_preview = st.columns([3, 2])
+    with col_prob:
+        with card("upload-probs"):
+            st.markdown("#### Softmax Class Probabilities")
+            st.markdown(
+                prob_bars(prob_df["Class"].tolist(), prob_df["Probability"].tolist()),
+                unsafe_allow_html=True,
+            )
+            with st.expander("Probability table"):
+                st.markdown(table_html(prob_df, pill_cols=("Class",)), unsafe_allow_html=True)
+    with col_preview:
+        with card("upload-preview"):
+            st.markdown("#### Image Preview")
+            st.image(image_bytes, caption=image_caption, use_column_width=True)
+
+
+def _render_csv_predict_subtab(
+    pre: dict[str, Any],
+    model: tf.keras.Model,
+    summary: dict[str, Any] | None,
+    class_names: list[str],
+) -> None:
+    """Render row-based prediction from data/cleaned/extracted_features.csv."""
     st.caption(f"Source dataset: `{FEATURES_CSV_PATH}` (118 features: `feat_0`–`feat_117`)")
 
     try:
         df = load_features_dataset()
-        pre = load_preprocessor()
-        model = load_cnn_model()
     except FileNotFoundError as exc:
         st.error(str(exc))
         return
@@ -181,7 +298,6 @@ def render_predict_tab(summary: dict[str, Any] | None) -> None:
         st.warning("Dataset is empty.")
         return
 
-    class_names = list(pre.get("class_names") or DEFAULT_CLASS_NAMES)
     class_mapping = summary.get("class_mapping") if isinstance(summary, dict) else None
 
     with card("sample"):
@@ -255,6 +371,96 @@ def render_predict_tab(summary: dict[str, Any] | None) -> None:
             st.markdown(raw_row_html(df.iloc[row_idx]), unsafe_allow_html=True)
 
 
+def render_predict_tab(summary: dict[str, Any] | None) -> None:
+    """Render the prediction page with image-upload and CSV-row inspection sub-tabs."""
+    st.subheader("Shrimp Disease Prediction")
+
+    try:
+        pre = load_preprocessor()
+        model = load_cnn_model()
+    except FileNotFoundError as exc:
+        st.error(str(exc))
+        return
+
+    class_names = list(pre.get("class_names") or DEFAULT_CLASS_NAMES)
+    tab_upload, tab_csv = st.tabs(["Upload Shrimp Image", "Inspect CSV Row"])
+    with tab_upload:
+        _render_upload_predict_subtab(pre, model, class_names)
+    with tab_csv:
+        _render_csv_predict_subtab(pre, model, summary, class_names)
+
+
+def _plot_class_distribution(dist_df: pd.DataFrame) -> plt.Figure:
+    """Build a Matplotlib bar chart for raw class counts."""
+    fig, ax = plt.subplots(figsize=(6, 3.6))
+    classes = dist_df["Class"].astype(str).tolist()
+    counts = dist_df["Raw Samples"].astype(int).tolist()
+    bars = ax.bar(classes, counts, color="#1E78C8", width=0.58)
+    ax.set_ylabel("Samples", color="#12304A", fontsize=9)
+    ax.set_title("Raw Class Distribution", color="#12304A", fontsize=10, fontweight="bold")
+    ax.grid(axis="y", linestyle="--", alpha=0.4, color="#B9D5EC")
+    ax.set_axisbelow(True)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.tick_params(colors="#12304A", labelsize=9)
+    for bar, val in zip(bars, counts):
+        ax.text(
+            bar.get_x() + bar.get_width() / 2.0,
+            bar.get_height() + max(counts) * 0.02,
+            str(val),
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+            color="#12304A",
+            fontweight="bold",
+        )
+    ax.set_ylim(0, max(counts) * 1.15 if counts else 1)
+    fig.tight_layout()
+    return fig
+
+
+def _plot_benchmark_comparison(bench_df: pd.DataFrame, chart_cols: list[str]) -> plt.Figure:
+    """Build a Matplotlib grouped bar chart for Accuracy & F1 across scenarios."""
+    fig, ax = plt.subplots(figsize=(9, 4.0))
+    labels = [
+        str(s).split(" (")[0] if " (" in str(s) else str(s)
+        for s in bench_df["Skenario"]
+    ]
+    x = np.arange(len(labels))
+    n_cols = len(chart_cols)
+    width = 0.72 / max(n_cols, 1)
+    palette = ["#1E78C8", "#5CCBB0"]
+
+    for idx, col in enumerate(chart_cols):
+        vals = bench_df[col].astype(float).to_numpy()
+        offset = (idx - (n_cols - 1) / 2.0) * width
+        bars = ax.bar(x + offset, vals, width=width, label=col, color=palette[idx % len(palette)])
+        for bar, val in zip(bars, vals):
+            ax.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                bar.get_height() + 1.5,
+                f"{val:.1f}%",
+                ha="center",
+                va="bottom",
+                fontsize=7.5,
+                color="#12304A",
+            )
+
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, fontsize=9, color="#12304A")
+    ax.set_ylim(0, 105)
+    ax.set_ylabel("Score (%)", color="#12304A", fontsize=9)
+    ax.set_title("Benchmark Comparison Across Scenarios", color="#12304A", fontsize=10, fontweight="bold")
+    ax.grid(axis="y", linestyle="--", alpha=0.4, color="#B9D5EC")
+    ax.set_axisbelow(True)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.tick_params(axis="y", colors="#12304A", labelsize=8.5)
+    ax.legend(frameon=False, fontsize=8.5)
+    fig.tight_layout()
+    return fig
+
+
 def render_summary_benchmark_tab(
     summary: dict[str, Any] | None,
     pre: dict[str, Any] | None,
@@ -304,7 +510,9 @@ def render_summary_benchmark_tab(
                 )
                 col_chart, col_tbl = st.columns([3, 2])
                 with col_chart:
-                    st.bar_chart(dist_df.set_index("Class")["Raw Samples"], color="#1E78C8")
+                    fig_dist = _plot_class_distribution(dist_df)
+                    st.pyplot(fig_dist, use_container_width=True)
+                    plt.close(fig_dist)
                 with col_tbl:
                     st.markdown(table_html(dist_df, pill_cols=("Class",)), unsafe_allow_html=True)
 
@@ -338,7 +546,9 @@ def render_summary_benchmark_tab(
             st.markdown(table_html(bench_df, highlight_best=True), unsafe_allow_html=True)
             chart_cols = [col for col in ["Accuracy (%)", "F1_Score (%)"] if col in bench_df.columns]
             if "Skenario" in bench_df.columns and chart_cols:
-                st.bar_chart(bench_df.set_index("Skenario")[chart_cols], color=["#1E78C8", "#5CCBB0"][: len(chart_cols)])
+                fig_bench = _plot_benchmark_comparison(bench_df, chart_cols)
+                st.pyplot(fig_bench, use_container_width=True)
+                plt.close(fig_bench)
 
 
 def render_figures_tab() -> None:
@@ -375,7 +585,7 @@ def render_figures_tab() -> None:
             t = selected_types[0]
             fig_path = FIGURES_DIR / f"{scenario_key}_{t}.png"
             if fig_path.exists():
-                st.image(str(fig_path), caption=f"{SCENARIO_LABELS[scenario_key]} — {FIGURE_TYPE_LABELS[t]}", width="stretch")
+                st.image(str(fig_path), caption=f"{SCENARIO_LABELS[scenario_key]} — {FIGURE_TYPE_LABELS[t]}", use_column_width=True)
             else:
                 st.warning(f"Missing figure file: `{fig_path}`")
         else:
@@ -384,7 +594,7 @@ def render_figures_tab() -> None:
                 fig_path = FIGURES_DIR / f"{scenario_key}_{t}.png"
                 with col:
                     if fig_path.exists():
-                        st.image(str(fig_path), caption=FIGURE_TYPE_LABELS[t], width="stretch")
+                        st.image(str(fig_path), caption=FIGURE_TYPE_LABELS[t], use_column_width=True)
                     else:
                         st.warning(f"Missing figure file: `{fig_path}`")
 
